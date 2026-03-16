@@ -20,4 +20,23 @@ type ExampleReply struct {
 }
 
 // Add your RPC definitions here.
+type TaskType int
 
+const (
+	MapTask TaskType = iota
+	ReduceTask
+	WaitTask
+)
+
+type Args struct {
+	Idx      int
+	TaskType TaskType
+}
+
+type Reply struct {
+	TaskType TaskType
+	Filepath string
+	Idx      int
+	NReduce  int
+	MapCount int
+}

@@ -1,11 +1,15 @@
 package mr
 
-import "fmt"
-import "log"
-import "net/rpc"
-import "hash/fnv"
-import "os"
-
+import (
+	"bufio"
+	"fmt"
+	"hash/fnv"
+	"log"
+	"net/rpc"
+	"os"
+	"strings"
+	"time"
+)
 
 // Map functions return a slice of KeyValue.
 type KeyValue struct {
@@ -23,7 +27,6 @@ func ihash(key string) int {
 
 var coordSockName string // socket for coordinator
 
-
 // main/mrworker.go calls this function.
 func Worker(sockname string, mapf func(string, string) []KeyValue,
 	reducef func(string, []string) string) {
@@ -34,7 +37,101 @@ func Worker(sockname string, mapf func(string, string) []KeyValue,
 
 	// uncomment to send the Example RPC to the coordinator.
 	// CallExample()
+	for {
+		args := Args{}
+		reply := Reply{}
+		ok := call("Coordinator.AssignTask", &args, &reply)
+		if !ok {
+			log.Printf("call failed!\n")
+			return
+		}
 
+		if reply.TaskType == WaitTask {
+			time.Sleep(1 * time.Second)
+			continue
+		}
+
+		// map task
+		if reply.TaskType == MapTask {
+			log.Printf("[worker %d] get a map task", reply.Idx)
+			data, err := os.ReadFile(reply.Filepath)
+			if err != nil {
+				log.Println("Read file failed:", err)
+				return
+			}
+			content := string(data)
+			kvs := mapf(reply.Filepath, content)
+			kv_mat := make([]strings.Builder, reply.NReduce)
+			for i := range kvs {
+				reduce_idx := ihash(kvs[i].Key) % reply.NReduce
+				fmt.Fprintf(&kv_mat[reduce_idx], "%s %s\n", kvs[i].Key, kvs[i].Value)
+			}
+
+			for i := range kv_mat {
+				if kv_mat[i].Len() == 0 {
+					continue
+				}
+				err := os.WriteFile(fmt.Sprintf("mr-%d-%d", reply.Idx, i), []byte(kv_mat[i].String()), 0644)
+				if err != nil {
+					panic(err)
+				}
+			}
+			args.Idx = reply.Idx
+			args.TaskType = MapTask
+			ok = call("Coordinator.FinishTask", &args, &reply)
+			if !ok {
+				log.Printf("call failed!\n")
+				return
+			}
+			continue
+		}
+
+		// reduce task
+		log.Printf("[worker %d] get a reduce task", reply.Idx)
+		mp := make(map[string][]string)
+		for i := 0; i < reply.MapCount; i++ {
+			file, err := os.Open(fmt.Sprintf("mr-%d-%d", i, reply.Idx))
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				log.Printf("Error opening file %v: %v", file, err)
+				continue
+			}
+			defer file.Close()
+
+			scanner := bufio.NewScanner(file)
+			for scanner.Scan() {
+				line := scanner.Text()
+				parts := strings.Fields(line)
+
+				if len(parts) >= 2 {
+					key := parts[0]
+					value := parts[1]
+
+					mp[key] = append(mp[key], value)
+				}
+			}
+		}
+
+		results := strings.Builder{}
+		for k, v := range mp {
+			fmt.Fprintf(&results, "%s %s\n", k, reducef(k, v))
+		}
+		if results.Len() > 0 {
+			err := os.WriteFile(fmt.Sprintf("mr-out-%d", reply.Idx), []byte(results.String()), 0644)
+			if err != nil {
+				panic(err)
+			}
+		}
+		args.Idx = reply.Idx
+		args.TaskType = ReduceTask
+		ok = call("Coordinator.FinishTask", &args, &reply)
+		if !ok {
+			log.Printf("call failed!\n")
+			return
+		}
+	}
 }
 
 // example function to show how to make an RPC call to the coordinator.
