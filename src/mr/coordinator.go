@@ -18,11 +18,9 @@ type FilenameTimeKV struct {
 type Coordinator struct {
 	// Your definitions here.
 	mutex1         sync.Mutex
-	mutex2         sync.Mutex
 	files          []string
 	times          []time.Time
 	uaIdx          int
-	aIdx           int
 	map_finish_cnt int
 	red_finish_cnt int
 	nReduce        int
@@ -54,9 +52,6 @@ func (c *Coordinator) AssignTask(args *Args, reply *Reply) error {
 		reply.Idx = c.uaIdx
 		c.times[c.uaIdx] = time.Now()
 		c.uaIdx += 1
-		if c.uaIdx == 1 {
-			c.aIdx = 0
-		}
 		return nil
 	}
 	for i := 0; i < len(c.times); i++ {
@@ -93,7 +88,6 @@ func (c *Coordinator) FinishTask(args *Args, reply *Reply) error {
 			log.Printf("map task finished")
 			c.times = make([]time.Time, c.nReduce)
 			c.uaIdx = 0
-			c.aIdx = -1
 		}
 		return nil
 	}
@@ -151,7 +145,6 @@ func MakeCoordinator(sockname string, files []string, nReduce int) *Coordinator 
 		files:   files,
 		times:   make([]time.Time, len(files)),
 		uaIdx:   0,
-		aIdx:    -1,
 		nReduce: nReduce,
 	}
 
